@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>자물쇠 비밀번호 찾기 (Proximity Search)</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+            --card: #ffffff;
+            --checked: #94a3b8;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg);
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 1rem; }
+
+        /* 컨트롤 패널 스타일 */
+        .controls {
+            background: var(--card);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
+            position: sticky;
+            top: 20px;
+            z-index: 100;
+        }
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+        }
+        input[type="text"], input[type="number"] {
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 1rem;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button.reset {
+            background-color: #ef4444;
+        }
+        button:hover { opacity: 0.9; }
+
+        .options {
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            font-size: 0.9rem;
+        }
+        .status {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            color: #64748b;
+        }
+
+        /* 그리드 스타일 */
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+            gap: 10px;
+        }
+        .cell {
+            background: var(--card);
+            padding: 15px 10px;
+            text-align: center;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-weight: bold;
+            font-size: 1.1rem;
+            position: relative;
+        }
+        .cell:hover {
+            border-color: var(--primary);
+            transform: translateY(-2px);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        /* 확률 높음 강조 */
+        .cell.high-prob {
+            border: 2px solid var(--primary);
+            background-color: #eff6ff;
+        }
+
+        /* 체크된 상태 */
+        .cell.checked {
+            background-color: #e2e8f0;
+            color: var(--checked);
+            text-decoration: line-through;
+            border-color: transparent;
+        }
+        /* 체크된 항목 숨기기 */
+        .grid.hide-checked .cell.checked {
+            display: none;
+        }
+        /* 검색 필터링으로 숨겨진 항목 */
+        .cell.hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🔐 자물쇠 해제 도우미</h1>
+
+    <div class="controls">
+        <div class="input-group">
+            <input type="text" id="targetNum" placeholder="기준 번호 (예: 814)" maxlength="3" value="814">
+            <button id="initBtn">기준점 재설정 & 리셋</button>
+            <button class="reset" id="hardResetBtn">전체 초기화</button>
+        </div>
+
+        <div class="input-group">
+            <input type="text" id="searchInput" placeholder="번호 검색 (예: 8..)" style="flex-grow: 1;">
+        </div>
+
+        <div class="options">
+            <label>
+                <input type="checkbox" id="hideChecked"> 이미 시도한 번호 숨기기
+            </label>
+            <span id="progressText" class="status">진행률: 0%</span>
+        </div>
+        <div class="status">
+            * <span style="color:var(--primary); font-weight:bold;">파란색 테두리</span>는 기준 번호와 물리적으로 가까운(확률 높은) 번호입니다.
+        </div>
+    </div>
+
+    <div id="gridContainer" class="grid">
+    </div>
+</div>
+
+<script>
+    // --- 설정 및 상태 관리 ---
+    const DB_KEY_PREFIX = 'lock_breaker_';
+    const state = {
+        target: '814',
+        checked: new Set(), // 체크된 번호들
+        combinations: []    // { num: "000", distance: 0 } 형태의 배열
+    };
+
+    // DOM 요소
+    const elTargetInput = document.getElementById('targetNum');
+    const elInitBtn = document.getElementById('initBtn');
+    const elHardResetBtn = document.getElementById('hardResetBtn');
+    const elSearchInput = document.getElementById('searchInput');
+    const elHideCheckbox = document.getElementById('hideChecked');
+    const elGrid = document.getElementById('gridContainer');
+    const elProgress = document.getElementById('progressText');
+
+    // --- 핵심 로직: 자물쇠 거리 계산 ---
+    // 다이얼 자물쇠 특성상 0과 9의 거리는 1입니다.
+    function getDistance(targetStr, currentStr) {
+        let totalDist = 0;
+        for (let i = 0; i < 3; i++) {
+            const t = parseInt(targetStr[i]);
+            const c = parseInt(currentStr[i]);
+            const diff = Math.abs(t - c);
+            // 일반 거리와 다이얼 회전(wrap-around) 거리 중 짧은 것 선택
+            const dist = Math.min(diff, 10 - diff);
+            totalDist += dist;
+        }
+        return totalDist;
+    }
+
+    // --- 데이터 관리 (LocalStorage) ---
+    function saveState() {
+        localStorage.setItem(DB_KEY_PREFIX + 'target', state.target);
+        localStorage.setItem(DB_KEY_PREFIX + 'checked', JSON.stringify([...state.checked]));
+    }
+
+    function loadState() {
+        const savedTarget = localStorage.getItem(DB_KEY_PREFIX + 'target');
+        const savedChecked = localStorage.getItem(DB_KEY_PREFIX + 'checked');
+
+        if (savedTarget) {
+            state.target = savedTarget;
+            elTargetInput.value = savedTarget;
+        }
+        if (savedChecked) {
+            state.checked = new Set(JSON.parse(savedChecked));
+        }
+    }
+
+    // --- 초기화 및 계산 ---
+    function initData() {
+        state.combinations = [];
+        state.target = elTargetInput.value.padStart(3, '0');
+
+        // 000 ~ 999 생성 및 거리 계산
+        for (let i = 0; i < 1000; i++) {
+            const numStr = i.toString().padStart(3, '0');
+            const dist = getDistance(state.target, numStr);
+            state.combinations.push({ num: numStr, distance: dist });
+        }
+
+        // 거리(확률) 순으로 정렬
+        // 거리가 0이면 타겟 그 자체, 거리가 작을수록 타겟에 근접
+        state.combinations.sort((a, b) => a.distance - b.distance);
+
+        saveState();
+        renderGrid();
+        updateProgress();
+    }
+
+    // --- UI 렌더링 ---
+    function renderGrid() {
+        elGrid.innerHTML = '';
+        const fragment = document.createDocumentFragment();
+
+        state.combinations.forEach((item, index) => {
+            const div = document.createElement('div');
+            div.className = 'cell';
+            div.textContent = item.num;
+            div.dataset.num = item.num;
+
+            // 상위 50개는 '확률 높음' 표시
+            if (index < 50) div.classList.add('high-prob');
+
+            // 체크 상태 반영
+            if (state.checked.has(item.num)) {
+                div.classList.add('checked');
+            }
+
+            // 클릭 이벤트
+            div.addEventListener('click', () => toggleCheck(item.num, div));
+
+            fragment.appendChild(div);
+        });
+
+        elGrid.appendChild(fragment);
+        applyFilters(); // 렌더링 후 필터 적용
+    }
+
+    function toggleCheck(num, element) {
+        if (state.checked.has(num)) {
+            state.checked.delete(num);
+            element.classList.remove('checked');
+        } else {
+            state.checked.add(num);
+            element.classList.add('checked');
+        }
+        saveState();
+        updateProgress();
+    }
+
+    function updateProgress() {
+        const total = 1000;
+        const current = state.checked.size;
+        const percent = ((current / total) * 100).toFixed(1);
+        elProgress.textContent = `진행률: ${current} / ${total} (${percent}%)`;
+    }
+
+    // --- 필터링 (검색 & 숨기기) ---
+    function applyFilters() {
+        const keyword = elSearchInput.value;
+        const cells = elGrid.getElementsByClassName('cell');
+
+        // CSS 클래스로 제어 (성능 최적화)
+        if (elHideCheckbox.checked) {
+            elGrid.classList.add('hide-checked');
+        } else {
+            elGrid.classList.remove('hide-checked');
+        }
+
+        // 검색어 필터링
+        Array.from(cells).forEach(cell => {
+            const num = cell.dataset.num;
+            if (num.includes(keyword)) {
+                cell.classList.remove('hidden');
+            } else {
+                cell.classList.add('hidden');
+            }
+        });
+    }
+
+    // --- 이벤트 리스너 ---
+
+    // 1. 기준점 재설정 (체크 기록 유지 여부는 선택 - 여기서는 현재 타겟만 바꿈)
+    elInitBtn.addEventListener('click', () => {
+        if(confirm('기준 번호를 변경하고 목록을 재정렬하시겠습니까?\n(체크 기록은 유지됩니다)')) {
+            initData();
+        }
+    });
+
+    // 2. 완전 초기화 (체크 기록 삭제)
+    elHardResetBtn.addEventListener('click', () => {
+        if(confirm('모든 진행 상황을 삭제하고 처음부터 다시 시작하시겠습니까?')) {
+            localStorage.removeItem(DB_KEY_PREFIX + 'checked');
+            state.checked.clear();
+            initData();
+        }
+    });
+
+    // 3. 검색 (실시간)
+    elSearchInput.addEventListener('input', applyFilters);
+
+    // 4. 숨기기 토글
+    elHideCheckbox.addEventListener('change', applyFilters);
+
+    // --- 앱 시작 ---
+    loadState(); // 저장된 데이터 불러오기
+    // 데이터가 없거나, 로드 후 초기화가 필요하면 실행
+    if (state.combinations.length === 0) {
+        initData();
+    } else {
+        // 데이터는 로드했지만 정렬 로직 등 복구를 위해 재실행 필요할 수 있음
+        initData();
+    }
+
+</script>
+
+</body>
+</html>

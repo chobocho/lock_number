@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>자물쇠 비밀번호 체크리스트 (000-999)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f4f9;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+
+        /* 컨트롤 버튼 영역 */
+        .controls {
+            position: sticky;
+            top: 0;
+            background-color: #f4f4f9;
+            padding: 15px;
+            width: 100%;
+            max-width: 800px;
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            border-bottom: 1px solid #ddd;
+            z-index: 10;
+            box-shadow: 0 4px 6px -6px #222;
+        }
+
+        button {
+            padding: 10px 15px;
+            font-size: 15px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            color: white;
+            transition: all 0.2s;
+            font-weight: bold;
+        }
+
+        #btn-check-all {
+            background-color: #4CAF50;
+        }
+
+        #btn-check-all:hover {
+            background-color: #45a049;
+        }
+
+        #btn-reset-all {
+            background-color: #f44336;
+        }
+
+        #btn-reset-all:hover {
+            background-color: #d32f2f;
+        }
+
+        /* 숨기기 토글 버튼 스타일 */
+        #btn-toggle-view {
+            background-color: #2196F3;
+        }
+
+        #btn-toggle-view:hover {
+            background-color: #1e88e5;
+        }
+
+        /* 토글 버튼이 활성화되었을 때 */
+        #btn-toggle-view.active {
+            background-color: #0d47a1;
+            box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.3);
+        }
+
+        /* 그리드 레이아웃 */
+        .grid-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+            gap: 10px;
+            width: 100%;
+            max-width: 1000px;
+            margin-top: 20px;
+        }
+
+        .number-item {
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            user-select: none;
+            transition: all 0.2s;
+        }
+
+        /* 체크되었을 때 스타일 */
+        .number-item.checked {
+            background-color: #e8f5e9;
+            border-color: #4CAF50;
+            color: #2e7d32;
+            text-decoration: line-through;
+            opacity: 0.6;
+        }
+
+        /* ★ 핵심 기능: 부모 컨테이너에 'hide-completed' 클래스가 있으면 체크된 항목 숨김 */
+        .grid-container.hide-completed .number-item.checked {
+            display: none;
+        }
+
+        .number-item input[type="checkbox"] {
+            transform: scale(1.5);
+            margin-bottom: 5px;
+            cursor: pointer;
+        }
+
+        .number-label {
+            font-weight: bold;
+            font-size: 1.1em;
+        }
+
+        /* 진행률 표시 */
+        .status {
+            margin-top: 10px;
+            font-weight: bold;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+
+<h1>🔐 자물쇠 비밀번호 찾기 (000 - 999)</h1>
+
+<div class="controls">
+    <button id="btn-toggle-view">👀 체크된 항목 숨기기</button>
+    <button id="btn-check-all">✅ 전체 체크</button>
+    <button id="btn-reset-all">🗑️ 전체 리셋</button>
+</div>
+
+<div class="status" id="status-text">진행률: 0 / 1000</div>
+
+<div id="grid" class="grid-container">
+</div>
+
+<script>
+    // --- 1. 설정 및 초기화 ---
+    const DB_KEY = 'lock_password_tracker_v1';
+    const TOTAL_NUMBERS = 1000;
+    const gridContainer = document.getElementById('grid');
+    const statusText = document.getElementById('status-text');
+
+    // 버튼 요소들
+    const btnToggleView = document.getElementById('btn-toggle-view');
+
+    // 상태 데이터
+    let checkState = [];
+    let isHideMode = false; // 숨기기 모드 상태 (기본값: false)
+
+    // --- 2. 데이터베이스(LocalStorage) 관련 함수 ---
+
+    function loadFromDB() {
+        const savedData = localStorage.getItem(DB_KEY);
+        if (savedData) {
+            try {
+                checkState = JSON.parse(savedData);
+                if (checkState.length !== TOTAL_NUMBERS) initializeState();
+            } catch (e) {
+                initializeState();
+            }
+        } else {
+            initializeState();
+        }
+    }
+
+    function initializeState() {
+        checkState = new Array(TOTAL_NUMBERS).fill(false);
+        saveToDB();
+    }
+
+    function saveToDB() {
+        localStorage.setItem(DB_KEY, JSON.stringify(checkState));
+        updateStatus();
+    }
+
+    // --- 3. UI 렌더링 및 기능 함수 ---
+
+    function padNumber(num) {
+        return num.toString().padStart(3, '0');
+    }
+
+    function updateStatus() {
+        const checkedCount = checkState.filter(Boolean).length;
+        const remaining = TOTAL_NUMBERS - checkedCount;
+
+        statusText.innerHTML = `
+																								                완료: ${checkedCount} / ${TOTAL_NUMBERS} (${((checkedCount / TOTAL_NUMBERS) * 100).toFixed(1)}%) <br>
+																												                <span style="color:#d32f2f">남은 개수: ${remaining}개</span>
+																																            `;
+    }
+
+    function renderGrid() {
+        gridContainer.innerHTML = '';
+        const fragment = document.createDocumentFragment();
+
+        for (let i = 0; i < TOTAL_NUMBERS; i++) {
+            const numStr = padNumber(i);
+
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'number-item';
+            if (checkState[i]) itemDiv.classList.add('checked');
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.id = `chk-${i}`;
+            checkbox.checked = checkState[i];
+
+            const label = document.createElement('label');
+            label.htmlFor = `chk-${i}`;
+            label.className = 'number-label';
+            label.innerText = numStr;
+
+            // 클릭 이벤트
+            checkbox.addEventListener('change', (e) => toggleState(i, e.target.checked, itemDiv));
+            itemDiv.addEventListener('click', (e) => {
+                if (e.target !== checkbox) {
+                    checkbox.checked = !checkbox.checked;
+                    toggleState(i, checkbox.checked, itemDiv);
+                }
+            });
+
+            itemDiv.appendChild(checkbox);
+            itemDiv.appendChild(label);
+            fragment.appendChild(itemDiv);
+        }
+
+        gridContainer.appendChild(fragment);
+        updateStatus();
+    }
+
+    function toggleState(index, isChecked, domElement) {
+        checkState[index] = isChecked;
+        if (isChecked) {
+            domElement.classList.add('checked');
+        } else {
+            domElement.classList.remove('checked');
+        }
+        saveToDB();
+    }
+
+    // --- 4. 컨트롤 버튼 기능 ---
+
+    // ★ 숨기기/보이기 토글 기능
+    btnToggleView.addEventListener('click', () => {
+        isHideMode = !isHideMode; // 상태 반전
+
+        if (isHideMode) {
+            // 숨기기 모드 활성화
+            gridContainer.classList.add('hide-completed');
+            btnToggleView.innerText = "👀 전체 보기 (숨김 해제)";
+            btnToggleView.classList.add('active');
+        } else {
+            // 숨기기 모드 비활성화 (전체 보기)
+            gridContainer.classList.remove('hide-completed');
+            btnToggleView.innerText = "👀 체크된 항목 숨기기";
+            btnToggleView.classList.remove('active');
+        }
+    });
+
+    // 전체 체크
+    document.getElementById('btn-check-all').addEventListener('click', () => {
+        if (confirm('정말로 모든 번호를 체크 처리하시겠습니까?')) {
+            checkState.fill(true);
+            saveToDB();
+            renderGrid();
+        }
+    });
+
+    // 전체 리셋
+    document.getElementById('btn-reset-all').addEventListener('click', () => {
+        if (confirm('모든 체크 기록을 삭제하고 초기화하시겠습니까?')) {
+            checkState.fill(false);
+            saveToDB();
+            renderGrid();
+        }
+    });
+
+    // --- 5. 앱 실행 ---
+    loadFromDB();
+    renderGrid();
+</script>
+</body>
+</html>
+
+
